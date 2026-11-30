@@ -1,6 +1,6 @@
 # Romain Giraud · Portfolio
 
-Nuxt 3 site (dark only, English at / and French at /fr): token-style hero with attention-weight hover, an embedding-map background, link hub, AI projects, services, and a RAG assistant that answers questions about Romain.
+Nuxt 3 site (light theme, English at / and French at /fr): token-style hero with attention-weight hover, an embedding-map background, link hub, AI projects, services, and a RAG assistant that answers questions about Romain.
 
 ## Setup
 
@@ -35,7 +35,31 @@ The assistant can never spend more than **$2.50 a month (under €3)**. See `ser
 - Before each call it reserves the worst-case cost of one answer (~$0.0005); after the call it records the real cost from the API's token usage.
 - When the month's budget is used up, or after 200 questions in a day, it politely refuses and points visitors to your contact links.
 - Change the limits on the host with `NUXT_ASSISTANT_MONTHLY_BUDGET_USD` and `NUXT_ASSISTANT_DAILY_QUESTIONS`.
-- Counters are stored in `.data/assistant-usage` (works on a normal server). On serverless hosts (Netlify, Vercel, Cloudflare), point the `assistant-usage` storage in `nuxt.config.ts` to a shared store such as Upstash Redis or Cloudflare KV.
+- Counters and rate limits live in **Upstash Redis** when `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` are set: the check-and-increment is a single Lua script, so the cap holds across serverless instances. Without them (local dev, a single Node server) counters fall back to `.data/assistant-usage` and rate limits to memory.
 - Extra safety net: use a dedicated API key in its own Console workspace, with prepaid credits and auto-reload off.
 
-Deploy on any Node host (Vercel, Netlify, a VPS) with `npm run build` and the `ANTHROPIC_API_KEY` environment variable set.
+## Deploying (Vercel + Upstash, giraudlabs.com)
+
+The site is not public yet. Setup, done once:
+
+1. **Upstash**: create a free Redis database in an EU region (e.g. `eu-west-1`) and copy its REST URL and token.
+2. **Vercel**: import the GitHub repo (framework: Nuxt, auto-detected). In Settings → Environment Variables, for Production and Preview, set:
+   - `ANTHROPIC_API_KEY` (a dedicated key in its own Console workspace, prepaid credits, auto-reload off)
+   - `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`
+   - `NUXT_PUBLIC_SITE_URL=https://giraudlabs.com`
+3. Functions run in `cdg1` (Paris) with `maxDuration: 30`, set in `nuxt.config.ts` → `nitro.vercel`.
+4. Pushing a branch gives a Preview URL (protected by Vercel auth by default). Check that answers stream progressively and that `usage:*` keys appear in Upstash.
+
+To build the Vercel output locally: `NITRO_PRESET=vercel npm run build` (writes `.vercel/output`).
+
+### Go-live checklist (when the content is ready)
+
+1. `grep -rn "TODO(Romain)"` returns nothing but docs.
+2. Vercel → Project → Domains: add `giraudlabs.com` and `www.giraudlabs.com` (redirect www → apex).
+3. Cloudflare → DNS for giraudlabs.com:
+   - `A` `@` → `76.76.21.21`
+   - `CNAME` `www` → `cname.vercel-dns.com`
+   - Both **DNS only (grey cloud)**: Vercel issues the TLS certificate, and the Cloudflare proxy would buffer the streamed answers.
+4. Promote the deployment to Production. Check `https://giraudlabs.com/robots.txt`, `/sitemap.xml`, both languages and the assistant.
+
+Any other Node host (a VPS) also works: `npm run build`, then `node .output/server/index.mjs` with the same env vars (Upstash optional there).

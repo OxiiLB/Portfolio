@@ -27,3 +27,5 @@ logs
 .claude/
 graphify-out/
 .playwright-cli/
+# Vercel build output
+.vercel

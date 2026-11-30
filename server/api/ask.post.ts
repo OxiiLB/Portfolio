@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { Ratelimit } from "@upstash/ratelimit";
 import { getProfile, isLocale, type Locale } from "~/data/profile";
 
 const profile = getProfile("en");
@@ -42,9 +43,29 @@ const MAX_QUESTION = 500;
 const MAX_HISTORY = 4;
 const MAX_HISTORY_CHARS = 600;
 
-// Simple in-memory rate limit per IP. The real money guard is the budget in server/utils/usage.ts.
+// Rate limit per IP: 8 per minute and 40 per hour. Shared across instances via
+// Upstash Redis when configured, otherwise an in-memory map (fine on one Node
+// process). The real money guard is the budget in server/utils/usage.ts.
+let limiters: { minute: Ratelimit; hour: Ratelimit } | null = null;
+async function rateLimited(ip: string): Promise<boolean> {
+  const redis = useRedis();
+  if (!redis) return rateLimitedInMemory(ip);
+  limiters ??= {
+    minute: new Ratelimit({ redis, prefix: "rl:ask:m", limiter: Ratelimit.slidingWindow(8, "1 m") }),
+    hour: new Ratelimit({ redis, prefix: "rl:ask:h", limiter: Ratelimit.slidingWindow(40, "1 h") }),
+  };
+  try {
+    const [minute, hour] = await Promise.all([limiters.minute.limit(ip), limiters.hour.limit(ip)]);
+    return !minute.success || !hour.success;
+  } catch (err) {
+    // Redis down: don't block visitors; the budget guard still caps spend.
+    console.error("[ask] rate limit check failed", err);
+    return rateLimitedInMemory(ip);
+  }
+}
+
 const hits = new Map<string, number[]>();
-function rateLimited(ip: string): boolean {
+function rateLimitedInMemory(ip: string): boolean {
   const now = Date.now();
   const recent = (hits.get(ip) ?? []).filter((t) => now - t < 60 * 60 * 1000);
   recent.push(now);
@@ -66,7 +87,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const ip = getRequestIP(event, { xForwardedFor: true }) ?? "unknown";
-  if (rateLimited(ip)) {
+  if (await rateLimited(ip)) {
     throw createError({ statusCode: 429, message: msg.tooMany });
   }
 

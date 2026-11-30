@@ -33,14 +33,14 @@ Single-page Nuxt 3 portfolio (`pages/index.vue` composes the section components 
 ### Assistant pipeline (`server/api/ask.post.ts`)
 
 1. Validate the question (≤500 chars), apply an in-memory per-IP rate limit (8/min, 40/hour).
-2. `reserve()` from `server/utils/usage.ts` books the worst-case cost of one answer against a monthly USD budget and a daily question cap (runtime config `assistantMonthlyBudgetUsd`/`assistantDailyQuestions`, overridable via `NUXT_ASSISTANT_*` env vars). Read-modify-write is serialized with a promise lock; counters persist in Nitro storage `assistant-usage` (`.data/assistant-usage` on disk; must be swapped for a shared KV store on serverless hosts).
+2. `reserve()` from `server/utils/usage.ts` books the worst-case cost of one answer against a monthly USD budget and a daily question cap (runtime config `assistantMonthlyBudgetUsd`/`assistantDailyQuestions`, overridable via `NUXT_ASSISTANT_*` env vars). When `UPSTASH_REDIS_REST_URL`/`_TOKEN` are set (required on Vercel), the check-and-increment runs as one atomic Lua script on Upstash Redis (hash keys `usage:month-YYYY-MM` / `usage:day-YYYY-MM-DD`, with TTLs). The rate limit in step 1 also uses `@upstash/ratelimit` sliding windows then. Otherwise it falls back to a promise lock + Nitro storage `assistant-usage` (`.data/assistant-usage`) and an in-memory rate-limit map. The shared client is `useRedis()` in `server/utils/redis.ts`.
 3. `retrieve()` runs BM25 over the locale's passages (top 4), querying with the current question plus the previous user turn so follow-ups keep context. The index is cached per locale in production and rebuilt on every request in dev.
 4. Calls `claude-haiku-5-5` via `messages.stream` with a short history (last 4 messages, each trimmed to 600 chars), and streams **NDJSON** back: `{type:"meta"}`, `{type:"text"}` deltas, then `{type:"sources"}` or `{type:"error"}`. `components/AskAssistant.vue` is the client consumer of this protocol.
 5. `release()` replaces the reservation with the real cost computed from token usage (`PRICE`, `MAX_OUTPUT_TOKENS`, `WORST_CASE_USD` in `usage.ts`). If the model or limits change, update those constants so the budget guard stays correct.
 
 ### Styling
 
-Hand-written CSS only (no framework). Design tokens are CSS custom properties in `assets/css/main.css`: light theme is the default `:root`; an older dark theme remains under `:root[data-theme="dark"]` (the README's "dark only" note is outdated). Section backgrounds use `band-*` and `wave-top`/`wave-bottom` utility classes applied from `pages/index.vue`. Component styles are `<style scoped>`.
+Hand-written CSS only (no framework). Design tokens are CSS custom properties in `assets/css/main.css`: light theme is the default `:root`; an older dark theme remains under `:root[data-theme="dark"]`. Section backgrounds use `band-*` and `wave-top`/`wave-bottom` utility classes applied from `pages/index.vue`. Component styles are `<style scoped>`.
 
 ## graphify
 

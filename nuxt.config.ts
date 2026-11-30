@@ -34,15 +34,20 @@ export default defineNuxtConfig({
   nitro: {
     // Markdown files in server/knowledge/ are bundled and indexed by the assistant.
     serverAssets: [{ baseName: "knowledge", dir: "./knowledge" }],
-    // Where the assistant's spend counters are kept. A file on disk survives
-    // restarts on a normal server. On serverless hosts (Netlify, Vercel,
-    // Cloudflare) switch this to a shared store such as Upstash Redis or
-    // Cloudflare KV, see https://nitro.build/guide/storage.
+    // Fallback store for the assistant's spend counters, used only when
+    // UPSTASH_REDIS_REST_URL/TOKEN are not set (see server/utils/redis.ts).
+    // A file on disk is fine on a single Node server; on Vercel set the
+    // Upstash variables, since the filesystem there is ephemeral and per instance.
     storage: {
       "assistant-usage": { driver: "fs", base: "./.data/assistant-usage" },
     },
     devStorage: {
       "assistant-usage": { driver: "fs", base: "./.data/assistant-usage" },
+    },
+    // Vercel preset (auto-detected on Vercel): run functions in Paris and give
+    // streamed answers enough time to finish.
+    vercel: {
+      functions: { maxDuration: 30, regions: ["cdg1"] },
     },
   },
 
